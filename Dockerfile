@@ -49,12 +49,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates curl ffmpeg libgomp1 \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 10001 whisper \
-    && mkdir -p /models /audio /opt/whisper \
+    && mkdir -p /models /audio /opt/whisper/public \
     && chown whisper:whisper /models /audio
 
 COPY --from=build /src/build/bin/whisper-cli /src/build/bin/whisper-server /src/build/bin/quantize /usr/local/bin/
 COPY --from=build /src/models/download-ggml-model.sh /usr/local/bin/download-ggml-model
-COPY --from=build /src/examples/server/public /opt/whisper/public
 COPY --from=build /src/samples/jfk.wav /opt/whisper/samples/jfk.wav
 COPY --from=build /src/LICENSE /opt/whisper/LICENSE
 

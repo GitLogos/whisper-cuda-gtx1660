@@ -86,7 +86,8 @@ docker run --rm --gpus all -p 127.0.0.1:8080:8080 -v whisper-models:/models:ro -
 ```
 
 Do not expose the example server directly to the Internet; it has no
-authentication. It runs as a non-root user by default.
+authentication. It runs as a non-root user by default. This is the HTTP API;
+the pinned upstream release does not include a browser UI.
 
 ## Build locally
 
