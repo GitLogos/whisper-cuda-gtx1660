@@ -1,0 +1,101 @@
+name: Build CUDA image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - .github/workflows/docker-cuda.yml
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - .github/workflows/docker-cuda.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cuda-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set image name
+        id: image
+        shell: bash
+        run: |
+          echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Build image locally for smoke tests
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: whisper-cuda:test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: false
+
+      - name: Smoke test CLI, server, and CPU transcription
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm whisper-cuda:test --help
+          docker run --rm --entrypoint whisper-server whisper-cuda:test --help
+          docker volume create whisper-test-models
+          trap 'docker volume rm whisper-test-models' EXIT
+          docker run --rm --user 0 \
+            -v whisper-test-models:/models \
+            --entrypoint download-ggml-model whisper-cuda:test tiny.en /models
+          docker run --rm \
+            -v whisper-test-models:/models:ro \
+            whisper-cuda:test --no-gpu \
+            --model /models/ggml-tiny.en.bin \
+            --file /opt/whisper/samples/jfk.wav 2>&1 | tee transcription.log
+          grep -qi 'ask not' transcription.log
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish tested image
+        if: github.event_name != 'pull_request'
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for tag in cuda-gtx1660 "sha-${GITHUB_SHA}"; do
+            docker tag whisper-cuda:test "${IMAGE}:${tag}"
+            docker push "${IMAGE}:${tag}"
+          done
+          {
+            echo '## Published CUDA image'
+            echo "\`${IMAGE}:cuda-gtx1660\`"
+            echo
+            echo 'whisper.cpp v1.8.2, CUDA 12.4.1, Linux amd64.'
+            echo 'GTX 1660 uses compute_61 PTX (no Tensor Cores required).'
+            echo 'GPU execution must be verified on an NVIDIA-equipped host.'
+          } >> "$GITHUB_STEP_SUMMARY"
